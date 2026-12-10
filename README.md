@@ -61,3 +61,27 @@ A good source for game logos and backgrounds is [SteamGridDB](https://www.steamg
 ## To Do
 
 - [ ] Add a GUI dialog for automatically creating game and mod directories.
+
+- [ ] **Automatic directory setup:** On first launch, UZDeckQt should automatically create the required directory structure under `~/Games/UZDeckQt/`.
+
+  The following directories will be created:
+
+  ```text
+  ~/Games/UZDeckQt/
+  ├── doom/
+  ├── doom1/
+  ├── doom2/
+  ├── masterlevels/
+  ├── tnt-evilution/
+  ├── plutonia/
+  ├── doom64/
+  ├── no-rest-for-the-living/
+  ├── sigil/
+  ├── sigil2/
+  ├── legacy-of-rust/
+  └── WADS/
+  ```
+
+- [ ] **Centralized game file management:** The launcher should use these directories as the default locations for game files, IWADs, mods, and their respective configuration files. This eliminates the need to manually configure individual game paths.
+
+- [ ] **GUI-based game and mod setup:** Add a graphical dialog for creating and managing game and mod directories directly from within UZDeckQt.
