@@ -151,3 +151,7 @@ If no game-specific logo is available, UZDeckQt shows the game name. If no game-
 UZDeckQt does **not** include any WAD files or commercial game assets. You must provide your own legally obtained files.
 
 A useful source for logos and backgrounds is [SteamGridDB](https://www.steamgriddb.com/).
+
+### Asset Credits
+
+**Pixel Art Asset 3** von [Greenpixels](https://greenpixels.itch.io/pixel-art-asset-3), lizenziert unter [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). Änderungen: [keine / kurz beschreiben].
