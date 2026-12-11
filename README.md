@@ -11,6 +11,12 @@ UZDeckQt is inspired by the game-selection menu of the Nightdive Studios version
 
 **Current status:** Pre-Alpha
 
+[Download the latest AppImage](https://github.com/actionschnitzel/UZDeckQt/releases/latest)
+
+UZDeckQt is free software, licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE) for the full license text.
+
+> **No game content included:** The AppImage and project do not distribute WAD, IWAD, PK3, IPK3, mod, or other game assets. It also does not include game logos or game-specific backgrounds. You must provide your own legally obtained game files; logos and backgrounds can be selected locally or downloaded from SteamGridDB.
+
 ## What UZDeckQt does
 
 - Discovers game configurations in `~/Games/UZDeckQt/*/*.yaml`.
