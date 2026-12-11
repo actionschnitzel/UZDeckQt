@@ -1,20 +1,106 @@
 # UZDeckQt
-Qt frontend for UZDoom an Steam Deck Game Mode
+
+A controller-friendly game launcher for UZDoom on Linux, especially optimized for SteamOS in Steam Deck Game Mode.
 
 <p align="center">
   <img src="/Screenshots/UI1.png" width="49%">
   <img src="/Screenshots/UI2.png" width="49%">
 </p>
 
-UZDeckQt is inspired by the game selection menu of the Nightdive Studios version of DOOM. It uses **UZDoom (Flatpak)** as its backend.
-
-The application features a Qt-based interface and supports controller input in both **SteamOS Game Mode** and **Desktop Mode**.
+UZDeckQt is inspired by the game-selection menu of the Nightdive Studios version of DOOM. It provides a full-screen PySide6/Qt interface for browsing and starting original Doom games, source ports, mods, and custom WAD collections through the `org.zdoom.UZDoom` Flatpak.
 
 **Current status:** Pre-Alpha
 
-## How it works
+## What UZDeckQt does
 
-UZDeckQt scans its main directory for subdirectories containing a YAML configuration file. These files must be created manually for each game or mod.
+- Discovers game configurations in `~/Games/UZDeckQt/*/*.yaml`.
+- Separates discovered entries into **ORIGINALS** and **MODS** in the game list.
+- Starts a selected game through UZDoom Flatpak with the configured IWAD, mod files, config file, and save directory.
+- Creates missing config and save directories automatically before launching.
+- Verifies that the UZDoom Flatpak is installed and grants it read/write access to `~/Games/UZDeckQt` when needed.
+- Keeps separate log files for UZDoom processes and reports non-zero exit codes in the launcher.
+- Provides SDL2-based gamepad navigation for Steam Deck and other compatible controllers.
+- Supports mouse, keyboard, controller, and Steam Deck Game Mode input.
+- Offers an **Add Game** dialog for creating original-game entries or custom mod entries and copying their assets into the launcher directory.
+- Offers an **Remove Selected Game** action that deletes the selected game's entire data directory after confirmation.
+- Supports fullscreen mode and a F11 fullscreen shortcut.
+- Refreshes the game list with F5 or the controller Y button.
+- Uses bundled `curl` to download supported logo and background assets from SteamGridDB.
+
+## Gamepad controls
+
+| Controller | Action |
+|---|---|
+| D-pad / left stick up and down | Select a game |
+| A | Start the selected game or confirm a dialog |
+| B | Close UZDeckQt or cancel a dialog |
+| X | Toggle fullscreen |
+| Y | Refresh the game list |
+
+The controller implementation also recognizes hotplugged SDL2-compatible game controllers.
+
+## Installation and starting
+
+The AppImage is the preferred distribution format because it bundles the Python runtime, PySide6, PyYAML, SDL2, `curl`, CA certificates, and other required runtime dependencies. Make the AppImage executable and start it directly:
+
+```text
+chmod +x UZDeckQt.AppImage
+./UZDeckQt.AppImage
+```
+
+`start-launcher.sh` starts the AppImage when present. Otherwise, it falls back to `python3 main.py` for development and source runs:
+
+```text
+./start-launcher.sh
+python3 main.py --fullscreen
+```
+
+For source runs, `curl` must be installed on the host system. The AppImage includes its own `curl` binary and CA certificates.
+
+## Releases and versioning
+
+Publish a GitHub Release from a Git tag to build and attach the AppImage automatically. The tag is the only application version identifier:
+
+```text
+v1.2.3
+```
+
+The release workflow builds `UZDeckQt.AppImage` on Linux x86-64 and attaches it as:
+
+```text
+UZDeckQt-v1.2.3-x86_64.AppImage
+```
+
+Release tags may contain letters, digits, dots, underscores, and hyphens. Use semantic-style tags such as `v1.2.3` consistently. The workflow is triggered when a GitHub Release is published, not when a tag is created alone.
+
+UZDoom must be installed as the `org.zdoom.UZDoom` Flatpak. Copy legally obtained IWAD files into `~/Games/UZDeckQt/WADS/` before adding or starting games.
+
+## Configuration and storage
+
+UZDeckQt stores all launcher data below `~/Games/UZDeckQt/`. IWAD files are kept in `WADS/`, while each game or mod has its own subdirectory containing a YAML configuration, optional logo, optional background, config files, and save files.
+
+For example:
+
+```text
+~/Games/UZDeckQt/
+├── WADS/
+│   ├── doom.wad
+│   └── doom2.wad
+├── brutal-doom/
+│   ├── brutal-doom.yaml
+│   ├── brutal.pk3
+│   ├── logo.png
+│   ├── bg.jpg
+│   ├── config/
+│   │   └── uzdoom.ini
+│   └── savegames/
+└── doom2/
+    ├── doom2.yaml
+    ├── config/
+    └── savegames/
+```
+
+Relative paths in YAML files are resolved from the directory containing the YAML file. The `WADS/` directory is shared; a path such as `../WADS/doom.wad` is resolved through `~/Games/UZDeckQt/WADS/doom.wad`.
 
 ### Example YAML configuration
 
@@ -33,55 +119,29 @@ config: config/gzdoom.ini
 save_dir: savegames
 ```
 
-The configured parameters are passed directly to UZDoom. If the specified configuration or save directory does not exist, UZDeckQt will create it automatically.
+The required YAML fields are `name`, `iwad`, `config`, and `save_dir`. Optional `files` entries pass additional WAD, PK3, IPK3, DEH, BEX, or ZIP files to UZDoom through `-file`.
 
-## Assets and directory structure
-
-UZDeckQt does **not** include any WAD files or game assets. You are expected to provide your own legally obtained game files and assets.
-
-IWAD files must be placed in the `WADS` directory. All mods must be stored in their respective subdirectories, together with their corresponding `logo.png` and background image (`bg.png` or `bg.jpg`).
-
-### Example directory structure
+The launcher builds a command similar to:
 
 ```text
-.
-├── bg.png
-├── config
-├── gzdoom.ini
-├── logo.png
-├── NEONOVER.wad
-├── neonover.yaml
-└── savegames
+flatpak run --filesystem=... org.zdoom.UZDoom \
+  -iwad /path/to/doom.wad \
+  -file /path/to/mod1.pk3 /path/to/mod2.wad \
+  -config /path/to/uzdoom.ini \
+  -savedir /path/to/savegames
 ```
 
-If no background image with the expected filename is found in a game directory, UZDeckQt falls back to the default `bg.png` located in the main application directory.
+## Adding games and assets
 
-A good source for game logos and backgrounds is [SteamGridDB](https://www.steamgriddb.com/).
+Use **Add Game** to choose between:
 
-## To Do
+- **Originals:** Creates a supported Doom release entry only when the required IWAD and, for releases such as Master Levels or Sigil, additional required files are present in `WADS/`.
+- **Custom:** Creates a named entry for an IWAD selected from `WADS/` and copies one or more additional game files into the new game directory.
 
-- [ ] Add a GUI dialog for automatically creating game and mod directories.
+The dialog can copy a selected logo and background into the game directory. For supported original releases, UZDeckQt can instead download preconfigured logos and backgrounds from SteamGridDB. Custom games do not use these preconfigured assets.
 
-- [ ] **Automatic directory setup:** On first launch, UZDeckQt should automatically create the required directory structure under `~/Games/UZDeckQt/`.
+If no game-specific logo is available, UZDeckQt shows the game name. If no game-specific background is available, it uses `bg.jpg` or `bg.png` from the launcher directory.
 
-  The following directories will be created:
+UZDeckQt does **not** include any WAD files or commercial game assets. You must provide your own legally obtained files.
 
-  ```text
-  ~/Games/UZDeckQt/
-  ├── doom/
-  ├── doom1/
-  ├── doom2/
-  ├── masterlevels/
-  ├── tnt-evilution/
-  ├── plutonia/
-  ├── doom64/
-  ├── no-rest-for-the-living/
-  ├── sigil/
-  ├── sigil2/
-  ├── legacy-of-rust/
-  └── WADS/
-  ```
-
-- [ ] **Centralized game file management:** The launcher should use these directories as the default locations for game files, IWADs, mods, and their respective configuration files. This eliminates the need to manually configure individual game paths.
-
-- [ ] **GUI-based game and mod setup:** Add a graphical dialog for creating and managing game and mod directories directly from within UZDeckQt.
+A useful source for logos and backgrounds is [SteamGridDB](https://www.steamgriddb.com/).

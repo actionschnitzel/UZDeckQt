@@ -1,0 +1,43 @@
+name: Build release AppImage
+
+on:
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
+
+jobs:
+  build-appimage:
+    name: Build and attach AppImage
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Build AppImage
+        run: ./build-appimage.sh
+
+      - name: Name and attach AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          case "$RELEASE_TAG" in
+            ""|*[!A-Za-z0-9._-]*)
+              echo "Release tags must contain only letters, digits, dots, underscores, and hyphens." >&2
+              exit 1
+              ;;
+          esac
+
+          asset="UZDeckQt-${RELEASE_TAG}-x86_64.AppImage"
+          mv UZDeckQt.AppImage "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

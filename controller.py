@@ -17,16 +17,16 @@ class ControllerReader:
         else:
             library = ctypes.util.find_library("SDL2-2.0") or ctypes.util.find_library("SDL2")
         if not library:
-            raise ControllerError("SDL2 ist nicht installiert.")
+            raise ControllerError("SDL2 is not installed.")
         try:
             self.sdl = ctypes.CDLL(library)
             self._configure()
         except (OSError, AttributeError) as exc:
-            raise ControllerError(f"SDL2 konnte nicht geladen werden: {exc}") from exc
+            raise ControllerError(f"SDL2 could not be loaded: {exc}") from exc
         self.controllers = {}
         self.sdl.SDL_SetHint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")
         if self.sdl.SDL_InitSubSystem(0x2000) != 0:
-            raise ControllerError(f"Controller konnten nicht initialisiert werden: {self._error()}")
+            raise ControllerError(f"Controllers could not be initialized: {self._error()}")
         self.sdl.SDL_GameControllerEventState(0)
         self.sdl.SDL_JoystickEventState(0)
 
@@ -55,7 +55,7 @@ class ControllerReader:
 
     def _error(self):
         message = self.sdl.SDL_GetError()
-        return message.decode("utf-8", errors="replace") if message else "Unbekannter SDL2-Fehler"
+        return message.decode("utf-8", errors="replace") if message else "Unknown SDL2 error"
 
     def read(self):
         self.sdl.SDL_JoystickUpdate()
@@ -65,17 +65,17 @@ class ControllerReader:
                 del self.controllers[instance]
         count = self.sdl.SDL_NumJoysticks()
         if count < 0:
-            raise ControllerError(f"Controller konnten nicht abgefragt werden: {self._error()}")
+            raise ControllerError(f"Controllers could not be queried: {self._error()}")
         for index in range(count):
             if not self.sdl.SDL_IsGameController(index):
                 continue
             instance = self.sdl.SDL_JoystickGetDeviceInstanceID(index)
             if instance < 0:
-                raise ControllerError(f"Controller konnte nicht identifiziert werden: {self._error()}")
+                raise ControllerError(f"Controller could not be identified: {self._error()}")
             if instance not in self.controllers:
                 handle = self.sdl.SDL_GameControllerOpen(index)
                 if not handle:
-                    raise ControllerError(f"Controller konnte nicht geöffnet werden: {self._error()}")
+                    raise ControllerError(f"Controller could not be opened: {self._error()}")
                 self.controllers[instance] = handle
         pressed = set()
         for handle in self.controllers.values():

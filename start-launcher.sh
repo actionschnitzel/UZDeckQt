@@ -4,8 +4,8 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 
-if [ -f "$SCRIPT_DIR/ActionDoomLauncher.AppImage" ]; then
-    exec "$SCRIPT_DIR/ActionDoomLauncher.AppImage" "$@"
+if [ -f "$SCRIPT_DIR/UZDeckQt.AppImage" ]; then
+    exec "$SCRIPT_DIR/UZDeckQt.AppImage" "$@"
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then

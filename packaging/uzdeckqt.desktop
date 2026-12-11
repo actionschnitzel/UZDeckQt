@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=UZDeckQt
+Exec=uzdeckqt
+Icon=uzdeckqt
+Categories=Game;
+Terminal=false

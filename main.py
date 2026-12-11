@@ -5,25 +5,37 @@ import subprocess
 import sys
 import tempfile
 import time
+import shutil
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QPushButton,
+    QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from launcher_core import (
-    LauncherError, build_command, discover_games, ensure_flatpak_override,
-    is_original_release, system_environment,
+    LauncherError, available_original_games, build_command, create_game,
+    create_original_game, discover_games,
+    ensure_flatpak_override, ensure_external_wad_directory, external_iwads,
+    has_external_iwad, is_original_release, system_environment,
 )
 from controller import ControllerError, ControllerNavigation, ControllerReader
 
@@ -33,8 +45,8 @@ LAUNCHER_DIR = (
     if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent
 )
-ROOT = LAUNCHER_DIR.parent
-XBOX_DIR = Path(__file__).resolve().parent / "XBOX"
+ROOT = (Path.home() / "Games" / "UZDeckQt").resolve()
+BUTTONS_DIR = Path(__file__).resolve().parent / "buttons"
 BACKGROUND_PATH = LAUNCHER_DIR / "bg.jpg"
 
 
@@ -105,10 +117,250 @@ class LogoLabel(QLabel):
         self.update_logo()
 
 
+class AddGameDialog(QDialog):
+    def __init__(self, wad_directory: Path, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add Game")
+        self.setMinimumWidth(620)
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        self.setAutoFillBackground(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor("#000000"))
+        palette.setColor(QPalette.ColorRole.Base, QColor("#111111"))
+        palette.setColor(QPalette.ColorRole.Text, QColor("#eeeeee"))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor("#eeeeee"))
+        self.setPalette(palette)
+        self.setWindowOpacity(1.0)
+        self.setStyleSheet("""
+            QDialog, QWidget { background: #000000; color: #eeeeee; }
+            QLineEdit, QComboBox, QScrollArea {
+                background: #111111;
+                color: #eeeeee;
+                border: 1px solid #555555;
+                padding: 6px;
+            }
+            QPushButton {
+                background: #222222;
+                color: #eeeeee;
+                border: 1px solid #555555;
+                padding: 8px 12px;
+            }
+            QPushButton:focus, QPushButton:hover { background: #444444; }
+        """)
+
+        self.wad_directory = wad_directory
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems(("Originals", "Custom"))
+        self.original_combo = QComboBox()
+        self.original_games = available_original_games(wad_directory)
+        for original in self.original_games:
+            self.original_combo.addItem(original.name, original)
+        if not self.original_games:
+            self.original_combo.setEnabled(False)
+            self.original_combo.addItem("No original games available")
+
+        self.logo_edit = QLineEdit()
+        self.logo_edit.setReadOnly(True)
+        self.logo_edit.hide()
+        self.logo_status = QLabel("Not selected")
+        logo_choose = QPushButton("Select logo")
+        logo_choose.clicked.connect(lambda: self.choose_image(self.logo_edit, "Select Logo"))
+        logo_choose.clicked.connect(lambda: self.update_asset_status(self.logo_edit, self.logo_status))
+
+        self.background_edit = QLineEdit()
+        self.background_edit.setReadOnly(True)
+        self.background_edit.hide()
+        self.background_status = QLabel("Not selected")
+        background_choose = QPushButton("Select background")
+        background_choose.clicked.connect(lambda: self.choose_image(self.background_edit, "Select Background"))
+        background_choose.clicked.connect(lambda: self.update_asset_status(self.background_edit, self.background_status))
+
+        self.name_edit = QLineEdit()
+        self.iwad_combo = QComboBox()
+        for iwad in external_iwads(wad_directory):
+            self.iwad_combo.addItem(iwad.name, str(iwad))
+
+        originals_page = QWidget()
+        originals_layout = QVBoxLayout(originals_page)
+        originals_layout.setContentsMargins(0, 12, 0, 12)
+        originals_layout.addWidget(QLabel("Game:"))
+        originals_layout.addWidget(self.original_combo)
+        originals_layout.addStretch()
+
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.addRow("name:", self.name_edit)
+        form.addRow("iwad:", self.iwad_combo)
+        form.addRow("config:", QLabel("config/uzdoom.ini"))
+        form.addRow("save_dir:", QLabel("savegames"))
+
+        self.file_rows = []
+        self.files_layout = QVBoxLayout()
+        self.add_file_row()
+        add_button = QPushButton("+")
+        add_button.setToolTip("Select another file")
+        add_button.clicked.connect(self.add_file_row)
+
+        files_widget = QWidget()
+        files_container = QVBoxLayout(files_widget)
+        files_container.setContentsMargins(0, 0, 0, 0)
+        files_container.addLayout(self.files_layout)
+        files_container.addWidget(add_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        files_scroll = QScrollArea()
+        files_scroll.setWidgetResizable(True)
+        files_scroll.setMinimumHeight(120)
+        files_scroll.setMaximumHeight(220)
+        files_scroll.setWidget(files_widget)
+        form.addRow("files:", files_scroll)
+
+        custom_page = QWidget()
+        custom_layout = QVBoxLayout(custom_page)
+        custom_layout.setContentsMargins(0, 12, 0, 0)
+        custom_layout.addLayout(form)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(originals_page)
+        self.pages.addWidget(custom_page)
+        self.mode_combo.currentIndexChanged.connect(self.mode_changed)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Type:"))
+        layout.addWidget(self.mode_combo)
+        image_form = QFormLayout()
+        logo_row = QHBoxLayout()
+        logo_row.addWidget(self.logo_status, 1)
+        logo_row.addWidget(logo_choose)
+        background_row = QHBoxLayout()
+        background_row.addWidget(self.background_status, 1)
+        background_row.addWidget(background_choose)
+        image_form.addRow("Logo:", logo_row)
+        image_form.addRow("Background:", background_row)
+        layout.addLayout(image_form)
+        self.asset_info = QLabel(
+            "If nothing is selected, preconfigured files "
+            "are downloaded from SteamGridDB."
+        )
+        self.asset_info.setWordWrap(True)
+        layout.addWidget(self.asset_info)
+        layout.addWidget(self.pages)
+        layout.addWidget(buttons)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#000000"))
+
+    def add_file_row(self):
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        path_edit = QLineEdit()
+        path_edit.setReadOnly(True)
+        choose = QPushButton("Select")
+        choose.clicked.connect(lambda: self.choose_file(path_edit))
+        layout.addWidget(path_edit, 1)
+        layout.addWidget(choose)
+        self.file_rows.append((row, path_edit))
+        self.files_layout.addWidget(row)
+
+    def choose_file(self, path_edit):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Game Files",
+            str(Path.home()),
+            "Doom Files (*.wad *.pk3 *.ipk3 *.deh *.bex *.zip);;All Files (*)",
+        )
+        if path:
+            path_edit.setText(path)
+
+    def choose_image(self, path_edit, title):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            title,
+            str(Path.home()),
+            "Images (*.png *.jpg *.jpeg);;All Files (*)",
+        )
+        if path:
+            path_edit.setText(path)
+
+    def update_asset_status(self, path_edit, status_label):
+        if path_edit.text().strip():
+            status_label.setText("Selected")
+        else:
+            status_label.setText("Not selected")
+
+    def mode_changed(self, index):
+        self.pages.setCurrentIndex(index)
+        if index == 0:
+            self.asset_info.setText(
+                "If nothing is selected, preconfigured files "
+                "are downloaded from SteamGridDB."
+            )
+        else:
+            self.asset_info.setText(
+                "Custom games do not use preconfigured assets."
+            )
+
+    def selected_logo(self) -> Path | str | None:
+        value = self.logo_edit.text().strip()
+        return Path(value) if value else None
+
+    def selected_background(self) -> Path | str | None:
+        value = self.background_edit.text().strip()
+        return Path(value) if value else None
+
+
+    def selected_files(self) -> list[Path]:
+        files = []
+        for _, path_edit in self.file_rows:
+            value = path_edit.text().strip()
+            if not value:
+                continue
+            files.append(Path(value))
+        return files
+
+    def result_values(self) -> tuple[str, Path, list[Path]]:
+        if self.mode_combo.currentText() == "Custom" and self.iwad_combo.count():
+            iwad = Path(self.iwad_combo.currentData())
+            return self.name_edit.text().strip(), iwad, self.selected_files()
+        if self.original_games:
+            original = self.original_combo.currentData()
+            return original.name, Path(), []
+        return "", Path(), []
+
+    def selected_original(self):
+        if self.mode_combo.currentText() != "Originals":
+            return None
+        if not self.original_games:
+            return None
+        return self.original_combo.currentData()
+
+    def selected_custom_values(self) -> tuple[str, Path, list[Path]]:
+        iwad = Path(self.iwad_combo.currentData())
+        return self.name_edit.text().strip(), iwad, self.selected_files()
+
+
 class Launcher(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Action Doom Launcher")
+        self.setWindowTitle("UZDeckQt")
         self.resize(1000, 700)
         self.setMinimumSize(640, 480)
         self.games = []
@@ -118,7 +370,7 @@ class Launcher(QMainWindow):
         self.controller = None
 
         self.list = QListWidget()
-        self.list.setAccessibleName("Spiele und Mods")
+        self.list.setAccessibleName("Games and Mods")
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.currentRowChanged.connect(self.show_details)
         self.list.itemActivated.connect(self.start_game)
@@ -138,6 +390,17 @@ class Launcher(QMainWindow):
         game_details.addWidget(self.status)
         game_list = QVBoxLayout()
         game_list.addWidget(self.list, 1)
+        self.add_game_button = QPushButton("Add Game")
+        self.add_game_button.setAccessibleName("Add Game")
+        self.add_game_button.clicked.connect(self.prompt_add_game)
+        self.remove_game_button = QPushButton("-")
+        self.remove_game_button.setAccessibleName("Remove Selected Game")
+        self.remove_game_button.setToolTip("Remove Selected Game")
+        self.remove_game_button.clicked.connect(self.prompt_remove_game)
+        game_buttons = QHBoxLayout()
+        game_buttons.addWidget(self.add_game_button, 1)
+        game_buttons.addWidget(self.remove_game_button)
+        game_list.addLayout(game_buttons)
         content = QHBoxLayout()
         content.addLayout(game_list, 1)
         content.addLayout(game_details, 2)
@@ -148,15 +411,15 @@ class Launcher(QMainWindow):
         prompt_layout.setContentsMargins(6, 8, 6, 8)
         prompt_layout.setSpacing(2)
         for icons, text in (
-            (("CONTROLPAD", "LEFTSTICK"), "Auswählen"),
-            (("A",), "Starten"),
-            (("B",), "Beenden"),
-            (("X",), "Vollbild"),
-            (("Y",), "Aktualisieren"),
+            (("CONTROLPAD", "LEFTSTICK"), "Select"),
+            (("A",), "Start"),
+            (("B",), "Exit"),
+            (("X",), "Fullscreen"),
+            (("Y",), "Refresh"),
         ):
             for icon in icons:
                 image = QLabel()
-                image.setPixmap(QPixmap(str(XBOX_DIR / f"{icon}.png")).scaled(
+                image.setPixmap(QPixmap(str(BUTTONS_DIR / f"{icon}.png")).scaled(
                     32, 32, Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.FastTransformation,
                 ))
@@ -195,7 +458,7 @@ class Launcher(QMainWindow):
         try:
             self.controller = ControllerReader()
         except ControllerError as exc:
-            QMessageBox.warning(self, "Controller nicht verfügbar", str(exc))
+            QMessageBox.warning(self, "Controller unavailable", str(exc))
         self.controller_timer = QTimer(self)
         self.controller_timer.timeout.connect(self.check_controller)
         self.controller_timer.start(30)
@@ -203,19 +466,124 @@ class Launcher(QMainWindow):
         self.list.setFocus()
         if self.background.image.isNull():
             QMessageBox.warning(
-                self, "Hintergrundbild nicht verfügbar",
-                "Das Hintergrundbild konnte nicht geladen werden:\n"
+                self, "Background unavailable",
+                "The background image could not be loaded:\n"
                 f"{BACKGROUND_PATH}\n{LAUNCHER_DIR / 'bg.png'}",
             )
         try:
             ensure_flatpak_override(ROOT)
         except LauncherError as exc:
-            QMessageBox.critical(self, "Flatpak-Freigabe fehlgeschlagen", str(exc))
+            QMessageBox.critical(self, "Flatpak access failed", str(exc))
+
+    def prompt_remove_game(self):
+        row = self.list.currentRow()
+        game = self.row_to_game.get(row)
+        if game is None:
+            QMessageBox.information(
+                self,
+                "Remove Game",
+                "Please select a game first.",
+            )
+            return
+
+        game_directory = game.source.parent.resolve()
+        root = ROOT.resolve()
+        try:
+            if not game_directory.is_relative_to(root):
+                raise LauncherError("The game directory is outside the launcher directory.")
+            if not game_directory.is_dir():
+                raise LauncherError(f"The game directory does not exist:\n{game_directory}")
+        except LauncherError as exc:
+            QMessageBox.critical(self, "Game could not be removed", str(exc))
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Remove Game?",
+            f'Do you really want to remove “{game.name}”?\n\n'
+            f"The entire directory will be deleted:\n{game_directory}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            shutil.rmtree(game_directory)
+        except OSError as exc:
+            QMessageBox.critical(
+                self,
+                "Game could not be removed",
+                f"{game_directory}\n{exc}",
+            )
+            return
+
+        QMessageBox.information(
+            self,
+            "Game removed",
+            f'The game “{game.name}” was removed.',
+        )
+        self.refresh()
+
+    def prompt_add_game(self):
+        wad_directory = ensure_external_wad_directory()[0]
+        dialog = AddGameDialog(wad_directory, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        original = dialog.selected_original()
+        if original is not None:
+            try:
+                create_original_game(
+                    ROOT,
+                    LAUNCHER_DIR,
+                    wad_directory,
+                    original,
+                    dialog.selected_logo(),
+                    dialog.selected_background(),
+                )
+            except LauncherError as exc:
+                QMessageBox.critical(self, "Game could not be created", str(exc))
+                return
+            QMessageBox.information(
+                self,
+                "Game added",
+                f'The game “{original.name}” was created.',
+            )
+            self.refresh()
+            return
+
+        name, iwad, files = dialog.result_values()
+        if not name:
+            QMessageBox.warning(self, "Invalid input", "Please enter a name.")
+            return
+        if not iwad.is_absolute():
+            QMessageBox.warning(self, "Invalid input", "Please select an IWAD.")
+            return
+        try:
+            create_game(
+                ROOT,
+                wad_directory,
+                name,
+                iwad,
+                files,
+                dialog.selected_logo(),
+                dialog.selected_background(),
+            )
+        except LauncherError as exc:
+            QMessageBox.critical(self, "Game could not be created", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Game added",
+            f'The game “{name}” was created.',
+        )
+        self.refresh()
 
     def refresh(self):
         selected = self.list.currentRow()
         selected_game = self.row_to_game.get(selected)
-        self.games, errors = discover_games(LAUNCHER_DIR)
+        self.games, errors = discover_games(ROOT)
         self.list.clear()
         self.row_to_game = {}
 
@@ -255,8 +623,8 @@ class Launcher(QMainWindow):
         else:
             self.show_details(-1)
         if errors:
-            self.status.setText("Konfigurationen konnten nicht geladen werden.")
-            QMessageBox.warning(self, "Ungültige Konfiguration", "\n\n".join(errors))
+            self.status.setText("Configurations could not be loaded.")
+            QMessageBox.warning(self, "Invalid Configuration", "\n\n".join(errors))
         else:
             self.status.clear()
 
@@ -269,7 +637,7 @@ class Launcher(QMainWindow):
                 self.background.update()
             else:
                 self.background.set_image(BACKGROUND_PATH)
-            self.logo.show_placeholder("SPIELE-LOGO\nPlatzhalter")
+            self.logo.show_placeholder("No game available")
             return
         game_background = find_background(game.source.parent)
         if game_background:
@@ -284,11 +652,11 @@ class Launcher(QMainWindow):
                 self.background.set_image(BACKGROUND_PATH)
         path = game.source.parent / "logo.png"
         if not path.exists():
-            self.logo.show_placeholder(f"{game.name}\n\nSpiele-Logo (Platzhalter)")
+            self.logo.show_placeholder(game.name)
             return
         logo = QPixmap(str(path))
         if logo.isNull():
-            self.logo.show_placeholder(f"{game.name}\n\nLogo konnte nicht geladen werden:\n{path}")
+            self.logo.show_placeholder(f"{game.name}\n\nLogo could not be loaded:\n{path}")
         else:
             self.logo.show_logo(logo)
 
@@ -300,7 +668,7 @@ class Launcher(QMainWindow):
         try:
             command = build_command(game, ROOT)
             state_root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-            log_dir = state_root / "ActionDoomLauncher"
+            log_dir = state_root / "UZDeckQt"
             log_dir.mkdir(parents=True, exist_ok=True)
             # Separate log files avoid overwriting output from simultaneous games.
             with tempfile.NamedTemporaryFile(
@@ -313,10 +681,10 @@ class Launcher(QMainWindow):
                 )
                 log_path = Path(log.name)
         except (LauncherError, OSError) as exc:
-            QMessageBox.critical(self, "Start fehlgeschlagen", str(exc))
+            QMessageBox.critical(self, "Start failed", str(exc))
             return
         self.running.append((process, game.name, log_path))
-        self.status.setText(f"{game.name} wurde gestartet.")
+        self.status.setText(f"{game.name} was started.")
 
     def toggle_fullscreen(self):
         if self.isFullScreen():
@@ -332,7 +700,7 @@ class Launcher(QMainWindow):
         except ControllerError as exc:
             self.controller.close()
             self.controller = None
-            QMessageBox.warning(self, "Controller nicht verfügbar", str(exc))
+            QMessageBox.warning(self, "Controller unavailable", str(exc))
             return
         modal = QApplication.activeModalWidget()
         for action in self.navigation.update(pressed, bool(modal or self.isActiveWindow()), time.monotonic()):
@@ -374,24 +742,61 @@ class Launcher(QMainWindow):
                 running.append((process, name, log_path))
             elif result:
                 QMessageBox.critical(
-                    self, "Spiel beendet",
-                    f"{name} wurde mit Fehlercode {result} beendet.\nProtokoll: {log_path}",
+                    self, "Game exited",
+                    f"{name} exited with error code {result}.\nLog: {log_path}",
                 )
             else:
-                self.status.setText(f"{name} wurde beendet.")
+                self.status.setText(f"{name} was exited.")
         self.running = running
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Action Doom Launcher")
-    parser.add_argument("--fullscreen", action="store_true", help="Im Vollbild starten")
+    parser = argparse.ArgumentParser(description="UZDeckQt")
+    parser.add_argument("--fullscreen", action="store_true", help="Start in fullscreen")
     args, qt_args = parser.parse_known_args()
     app = QApplication([sys.argv[0], *qt_args])
+    try:
+        wad_directory, was_created = ensure_external_wad_directory()
+    except LauncherError as exc:
+        QMessageBox.critical(None, "WAD directory could not be created", str(exc))
+    else:
+        if was_created or not has_external_iwad(wad_directory):
+            QMessageBox.information(
+                None,
+                "No IWADs found",
+                "No IWADs were found.\n"
+                "Copy all IWADs to ~/Games/UZDeckQt/WADS "
+                "and restart UZDeckQt.\n\n"
+                "Included:\n"
+                "- doom2.wad / DOOM2.WAD\n"
+                "- doom.wad / DOOM.WAD\n"
+                "- freedoom2.wad\n"
+                "- freedoom1.wad\n"
+                "- extras.wad\n"
+                "- masterlevels.wad\n"
+                "- tnt.wad\n"
+                "- plutonia.wad\n"
+                "- nerve.wad\n"
+                "- sigil.wad\n"
+                "- sigil2.wad\n"
+                "- iddm1.wad\n"
+                "- id1.wad\n"
+                "- id1-mus.wad\n"
+                "- id1-res.wad\n"
+                "- id1-tex.wad\n"
+                "- id1-weap.wad\n"
+                "- id24res.wad\n"
+                "- voices.wad",
+            )
     window = Launcher()
     if args.fullscreen or os.environ.get("SteamDeck") == "1":
         window.showFullScreen()
     else:
         window.show()
+    if not window.games:
+        wad_directory, _ = ensure_external_wad_directory()
+        if has_external_iwad(wad_directory):
+            QTimer.singleShot(0, window.prompt_add_game)
     return app.exec()
 
 

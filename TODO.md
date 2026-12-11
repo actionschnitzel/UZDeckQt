@@ -1,4 +1,4 @@
-# Übergabe: Action Doom Launcher als AppImage
+# Übergabe: UZDeckQt als AppImage
 
 ## Ziel und Einschränkungen
 
@@ -22,7 +22,7 @@
 - WAD-/PK3-/IWAD-/IPK3-Dateien wurden in den Launcher-Ordner kopiert;
   gemeinsame WADs liegen in `WADS/`, Heretic-/Hexen-Dateien in
   `heretic plus hexen/`. Die Originale außerhalb bleiben erhalten.
-- `ActionDoomLauncher.AppImage` wurde unter Linux x86-64 in einer
+- `UZDeckQt.AppImage` wurde unter Linux x86-64 in einer
   Ubuntu-22.04-Buildumgebung erstellt. Python, PySide6, PyYAML und SDL2 sind
   enthalten; die Spieledateien bleiben außerhalb.
 - Der normale Start und `APPIMAGE_EXTRACT_AND_RUN=1` wurden auf dem Build-PC
@@ -37,7 +37,7 @@
       SteamOS sollen weder Module noch ein venv installiert werden müssen.
 - [ ] Kompatibilität der gebündelten Laufzeit mit SteamOS berücksichtigen und
       die Lizenzen der mitgelieferten Komponenten beachten.
-- [x] Das AppImage im `ActionDoomLauncher`-Ordner bereitstellen. YAML-Dateien,
+- [x] Das AppImage im `UZDeckQt`-Ordner bereitstellen. YAML-Dateien,
       WADs, Configs und Saves bleiben außerhalb des AppImages und beschreibbar.
       Die Pfadauflösung muss sich beim AppImage-Start am tatsächlichen Ort der
       AppImage-Datei orientieren, nicht am temporären Einhängeverzeichnis.

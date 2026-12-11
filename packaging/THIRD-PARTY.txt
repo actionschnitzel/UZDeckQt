@@ -1,0 +1,23 @@
+Third-party components
+
+This application bundles Python 3.10, PySide6 and Qt 6.8.3, shiboken6,
+PyYAML 6.0.2, SDL2, curl, the AppImage type-2 runtime (20251108) and other
+shared libraries. PyInstaller 6.16.0 is used to package the application.
+Component metadata, license texts and Ubuntu package copyright notices are
+included alongside this file.
+
+PySide6 and Qt are available under LGPL version 3 (and other licenses as
+described in the PySide6 metadata). Their shared libraries are unmodified.
+Sources for the versions used here:
+  https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.3
+  https://code.qt.io/cgit/qt/qt5.git/tag/?h=v6.8.3
+Python source: https://github.com/python/cpython/tree/v3.10.12
+SDL source: https://github.com/libsdl-org/SDL
+PyYAML source: https://github.com/yaml/pyyaml/tree/6.0.2
+PyInstaller source: https://github.com/pyinstaller/pyinstaller/tree/v6.16.0
+AppImage runtime source: https://github.com/AppImage/type2-runtime/tree/20251108
+curl source: https://github.com/curl/curl
+
+Shared libraries can be replaced after extracting the AppImage with
+--appimage-extract. The application source and build scripts accompany
+the AppImage in the UZDeckQt directory.
