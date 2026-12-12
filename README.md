@@ -1,4 +1,4 @@
-# UZDeckQt
+![logo](https://github.com/actionschnitzel/UZDeckQt/blob/main/logo_gh.png?raw=true)
 
 A controller-friendly game launcher for UZDoom on Linux, especially optimized for SteamOS in Steam Deck Game Mode.
 
