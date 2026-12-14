@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 import main
+from launcher_core import load_game
 
 
 class GuiTests(unittest.TestCase):
@@ -72,6 +73,31 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(dialog.pages.currentIndex(), 1)
             self.assertIsNone(dialog.selected_original())
 
+    def test_edit_game_dialog_always_opens_custom_mask(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wad_directory = root / "WADS"
+            wad_directory.mkdir()
+            iwad = wad_directory / "doom.wad"
+            iwad.touch()
+            game_directory = root / "Doom"
+            game_directory.mkdir()
+            source = game_directory / "Doom.yaml"
+            source.write_text(
+                "name: Doom\niwad: ../WADS/doom.wad\n"
+                "config: config/uzdoom.ini\nsave_dir: savegames\n",
+                encoding="utf-8",
+            )
+            game = load_game(source)
+
+            dialog = main.AddGameDialog(wad_directory, game=game)
+
+            self.assertEqual(dialog.mode_combo.currentText(), "Custom")
+            self.assertFalse(dialog.mode_combo.isEnabled())
+            self.assertFalse(dialog.mode_combo.isVisible())
+            self.assertEqual(dialog.pages.currentIndex(), 1)
+            self.assertIsNone(dialog.selected_original())
+
     def test_main_window_has_add_game_button(self):
         with tempfile.TemporaryDirectory() as temp, \
              patch.object(main, "LAUNCHER_DIR", Path(temp)), \
@@ -82,7 +108,11 @@ class GuiTests(unittest.TestCase):
             window = main.Launcher()
             window.controller_timer.stop()
             try:
-                self.assertEqual(window.add_game_button.text(), "Add Game")
+                self.assertEqual(window.add_game_button.text(), "Add")
+                self.assertEqual(window.edit_game_button.text(), "Edit")
+                self.assertFalse(window.add_game_button.icon().isNull())
+                self.assertFalse(window.edit_game_button.icon().isNull())
+                self.assertFalse(window.remove_game_button.icon().isNull())
                 window.add_game_button.click()
                 prompt.assert_called_once()
             finally:
@@ -111,7 +141,7 @@ class GuiTests(unittest.TestCase):
                 window = main.Launcher()
                 window.controller_timer.stop()
                 try:
-                    self.assertEqual(window.remove_game_button.text(), "-")
+                    self.assertEqual(window.remove_game_button.text(), "Remove")
                     self.assertEqual(window.remove_game_button.toolTip(),
                                      "Remove Selected Game")
                     window.list.setCurrentRow(
@@ -169,8 +199,27 @@ class GuiTests(unittest.TestCase):
                         item = window.list.item(row)
                         self.assertEqual(item.background().color(), QColor("#b00000"))
                         self.assertEqual(item.foreground().color(), QColor("#ffffff"))
-                        self.assertTrue(item.font().bold())
                         self.assertEqual(item.flags(), Qt.ItemFlag.NoItemFlags)
+
+                    for index in range(30):
+                        game_dir = root / f"mod-{index}"
+                        game_dir.mkdir()
+                        (game_dir / "game.yaml").write_text(
+                            f"name: Mod {index}\niwad: test.wad\n"
+                            "config: config.ini\nsave_dir: saves\n",
+                            encoding="utf-8",
+                        )
+                    window.refresh()
+                    scrollbar = window.list.verticalScrollBar()
+                    scrollbar.setValue(scrollbar.maximum())
+                    QApplication.processEvents()
+                    scrollbar.setValue(0)
+                    QApplication.processEvents()
+
+                    originals = window.list.item(0)
+                    self.assertEqual(originals.text(), "ORIGINALS")
+                    self.assertEqual(originals.background().color(), QColor("#b00000"))
+                    self.assertEqual(originals.foreground().color(), QColor("#ffffff"))
                 finally:
                     window.close()
 

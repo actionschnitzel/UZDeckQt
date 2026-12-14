@@ -8,7 +8,7 @@ import time
 import shutil
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -35,7 +35,7 @@ from launcher_core import (
     LauncherError, available_original_games, build_command, create_game,
     create_original_game, discover_games,
     ensure_flatpak_override, ensure_external_wad_directory, external_iwads,
-    has_external_iwad, is_original_release, system_environment,
+    has_external_iwad, is_original_release, system_environment, update_game,
 )
 from controller import ControllerError, ControllerNavigation, ControllerReader
 
@@ -63,6 +63,37 @@ def find_background(directory: Path) -> tuple[Path, QPixmap] | None:
 
 def default_background_path() -> tuple[Path, QPixmap] | None:
     return find_background(LAUNCHER_DIR)
+
+
+def action_icon(kind: str) -> QIcon:
+    pixmap = QPixmap(32, 32)
+    pixmap.fill(QColor("#00000000"))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#eeeeee"), 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    if kind == "add":
+        painter.drawLine(16, 7, 16, 25)
+        painter.drawLine(7, 16, 25, 16)
+    elif kind == "edit":
+        painter.drawLine(8, 24, 11, 15)
+        painter.drawLine(11, 15, 22, 4)
+        painter.drawLine(22, 4, 28, 10)
+        painter.drawLine(28, 10, 17, 21)
+        painter.drawLine(17, 21, 8, 24)
+    else:
+        painter.drawLine(9, 11, 23, 11)
+        painter.drawLine(12, 8, 20, 8)
+        painter.drawRect(10, 11, 12, 16)
+        painter.drawLine(13, 15, 13, 23)
+        painter.drawLine(19, 15, 19, 23)
+
+    painter.end()
+    return QIcon(pixmap)
 
 
 class BackgroundWidget(QWidget):
@@ -118,9 +149,10 @@ class LogoLabel(QLabel):
 
 
 class AddGameDialog(QDialog):
-    def __init__(self, wad_directory: Path, parent=None):
+    def __init__(self, wad_directory: Path, parent=None, game=None):
         super().__init__(parent)
-        self.setWindowTitle("Add Game")
+        self.edit_game = game
+        self.setWindowTitle("Edit Game" if game is not None else "Add Game")
         self.setMinimumWidth(620)
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setWindowFlags(
@@ -160,6 +192,9 @@ class AddGameDialog(QDialog):
         self.wad_directory = wad_directory
         self.mode_combo = QComboBox()
         self.mode_combo.addItems(("Originals", "Custom"))
+        if game is not None:
+            self.mode_combo.setEnabled(False)
+            self.mode_combo.setCurrentText("Custom")
         self.original_combo = QComboBox()
         self.original_games = available_original_games(wad_directory)
         for original in self.original_games:
@@ -175,6 +210,11 @@ class AddGameDialog(QDialog):
         logo_choose = QPushButton("Select logo")
         logo_choose.clicked.connect(lambda: self.choose_image(self.logo_edit, "Select Logo"))
         logo_choose.clicked.connect(lambda: self.update_asset_status(self.logo_edit, self.logo_status))
+        if game is not None:
+            logo_path = game.source.parent / "logo.png"
+            if logo_path.is_file():
+                self.logo_edit.setText(str(logo_path))
+                self.logo_status.setText("Selected")
 
         self.background_edit = QLineEdit()
         self.background_edit.setReadOnly(True)
@@ -183,11 +223,22 @@ class AddGameDialog(QDialog):
         background_choose = QPushButton("Select background")
         background_choose.clicked.connect(lambda: self.choose_image(self.background_edit, "Select Background"))
         background_choose.clicked.connect(lambda: self.update_asset_status(self.background_edit, self.background_status))
+        if game is not None:
+            background = find_background(game.source.parent)
+            if background:
+                self.background_edit.setText(str(background[0]))
+                self.background_status.setText("Selected")
 
         self.name_edit = QLineEdit()
         self.iwad_combo = QComboBox()
         for iwad in external_iwads(wad_directory):
             self.iwad_combo.addItem(iwad.name, str(iwad))
+        if game is not None:
+            self.name_edit.setText(game.name)
+            iwad_index = self.iwad_combo.findText(game.iwad.name)
+            if iwad_index >= 0:
+                self.iwad_combo.setCurrentIndex(iwad_index)
+            self.mode_combo.setCurrentText("Custom")
 
         originals_page = QWidget()
         originals_layout = QVBoxLayout(originals_page)
@@ -206,7 +257,13 @@ class AddGameDialog(QDialog):
 
         self.file_rows = []
         self.files_layout = QVBoxLayout()
-        self.add_file_row()
+        if game is not None:
+            for game_file in game.files:
+                self.add_file_row(str(game_file))
+            if not game.files:
+                self.add_file_row()
+        else:
+            self.add_file_row()
         add_button = QPushButton("+")
         add_button.setToolTip("Select another file")
         add_button.clicked.connect(self.add_file_row)
@@ -232,18 +289,26 @@ class AddGameDialog(QDialog):
         self.pages.addWidget(originals_page)
         self.pages.addWidget(custom_page)
         self.mode_combo.currentIndexChanged.connect(self.mode_changed)
+        if self.edit_game is not None:
+            self.pages.setCurrentIndex(1)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(
+            "Save" if game is not None else "Add"
+        )
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Type:"))
+        self.type_label = QLabel("Type:")
+        layout.addWidget(self.type_label)
         layout.addWidget(self.mode_combo)
+        if self.edit_game is not None:
+            self.type_label.hide()
+            self.mode_combo.hide()
         image_form = QFormLayout()
         logo_row = QHBoxLayout()
         logo_row.addWidget(self.logo_status, 1)
@@ -258,6 +323,8 @@ class AddGameDialog(QDialog):
             "If nothing is selected, preconfigured files "
             "are downloaded from SteamGridDB."
         )
+        if self.edit_game is not None:
+            self.asset_info.setText("Custom games do not use preconfigured assets.")
         self.asset_info.setWordWrap(True)
         layout.addWidget(self.asset_info)
         layout.addWidget(self.pages)
@@ -267,12 +334,14 @@ class AddGameDialog(QDialog):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#000000"))
 
-    def add_file_row(self):
+    def add_file_row(self, path: str = ""):
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         path_edit = QLineEdit()
         path_edit.setReadOnly(True)
+        if path:
+            path_edit.setText(path)
         choose = QPushButton("Select")
         choose.clicked.connect(lambda: self.choose_file(path_edit))
         layout.addWidget(path_edit, 1)
@@ -372,6 +441,7 @@ class Launcher(QMainWindow):
         self.list = QListWidget()
         self.list.setAccessibleName("Games and Mods")
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setUniformItemSizes(False)
         self.list.currentRowChanged.connect(self.show_details)
         self.list.itemActivated.connect(self.start_game)
         self.logo = LogoLabel()
@@ -390,15 +460,27 @@ class Launcher(QMainWindow):
         game_details.addWidget(self.status)
         game_list = QVBoxLayout()
         game_list.addWidget(self.list, 1)
-        self.add_game_button = QPushButton("Add Game")
+        self.add_game_button = QPushButton("Add")
         self.add_game_button.setAccessibleName("Add Game")
+        self.add_game_button.setIcon(action_icon("add"))
+        self.add_game_button.setIconSize(QSize(24, 24))
         self.add_game_button.clicked.connect(self.prompt_add_game)
-        self.remove_game_button = QPushButton("-")
+        self.remove_game_button = QPushButton("Remove")
         self.remove_game_button.setAccessibleName("Remove Selected Game")
         self.remove_game_button.setToolTip("Remove Selected Game")
+        self.remove_game_button.setIcon(action_icon("remove"))
+        self.remove_game_button.setIconSize(QSize(24, 24))
         self.remove_game_button.clicked.connect(self.prompt_remove_game)
+        self.edit_game_button = QPushButton("Edit")
+        self.edit_game_button.setAccessibleName("Edit Selected Game")
+        self.edit_game_button.setToolTip("Edit Selected Game")
+        self.edit_game_button.setIcon(action_icon("edit"))
+        self.edit_game_button.setIconSize(QSize(24, 24))
+        self.edit_game_button.clicked.connect(self.prompt_edit_game)
+        self.edit_button = self.edit_game_button
         game_buttons = QHBoxLayout()
         game_buttons.addWidget(self.add_game_button, 1)
+        game_buttons.addWidget(self.edit_game_button)
         game_buttons.addWidget(self.remove_game_button)
         game_list.addLayout(game_buttons)
         content = QHBoxLayout()
@@ -525,6 +607,50 @@ class Launcher(QMainWindow):
         )
         self.refresh()
 
+    def prompt_edit_game(self):
+        row = self.list.currentRow()
+        game = self.row_to_game.get(row)
+        if game is None:
+            QMessageBox.information(
+                self,
+                "Edit Game",
+                "Please select a game first.",
+            )
+            return
+
+        wad_directory = ensure_external_wad_directory()[0]
+        dialog = AddGameDialog(wad_directory, self, game)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        name, iwad, files = dialog.result_values()
+        if not name:
+            QMessageBox.warning(self, "Invalid input", "Please enter a name.")
+            return
+        if not iwad.is_absolute():
+            QMessageBox.warning(self, "Invalid input", "Please select an IWAD.")
+            return
+        try:
+            update_game(
+                ROOT,
+                wad_directory,
+                game,
+                name,
+                iwad,
+                files,
+                dialog.selected_logo(),
+                dialog.selected_background(),
+            )
+        except LauncherError as exc:
+            QMessageBox.critical(self, "Game could not be updated", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Game updated",
+            f'The game “{name}” was updated.',
+        )
+        self.refresh()
+
     def prompt_add_game(self):
         wad_directory = ensure_external_wad_directory()[0]
         dialog = AddGameDialog(wad_directory, self)
@@ -583,6 +709,7 @@ class Launcher(QMainWindow):
     def refresh(self):
         selected = self.list.currentRow()
         selected_game = self.row_to_game.get(selected)
+        scroll_value = self.list.verticalScrollBar().value()
         self.games, errors = discover_games(ROOT)
         self.list.clear()
         self.row_to_game = {}
@@ -592,12 +719,13 @@ class Launcher(QMainWindow):
 
         def add_header(text):
             item = QListWidgetItem(text)
-            item.setBackground(QColor("#b00000"))
-            item.setForeground(QColor("#ffffff"))
+            item.setData(Qt.ItemDataRole.BackgroundRole, QColor("#b00000"))
+            item.setData(Qt.ItemDataRole.ForegroundRole, QColor("#ffffff"))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             font = item.font()
             font.setBold(True)
             item.setFont(font)
+            item.setSizeHint(QSize(0, 48))
             self.list.addItem(item)
 
         if original_games:
@@ -622,6 +750,8 @@ class Launcher(QMainWindow):
             self.list.setCurrentRow(selected_row)
         else:
             self.show_details(-1)
+        self.list.verticalScrollBar().setValue(scroll_value)
+        self.list.viewport().update()
         if errors:
             self.status.setText("Configurations could not be loaded.")
             QMessageBox.warning(self, "Invalid Configuration", "\n\n".join(errors))

@@ -398,6 +398,95 @@ def create_game(
         raise LauncherError(f"The game could not be created: {exc}") from exc
 
 
+def update_game(
+    root: Path,
+    wad_directory: Path,
+    game: "Game",
+    name: str,
+    iwad: Path,
+    files: list[Path],
+    logo: Path | str | None = None,
+    background: Path | str | None = None,
+) -> "Game":
+    name = name.strip()
+    if not name:
+        raise LauncherError("The name must not be empty.")
+    if name in {".", ".."} or Path(name).name != name or "/" in name or "\\" in name:
+        raise LauncherError("The name must not contain a directory path.")
+
+    try:
+        iwad = iwad.resolve()
+        wad_directory = wad_directory.resolve()
+        iwad.relative_to(wad_directory)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise LauncherError("The selected IWAD is not in the WAD directory.") from exc
+    if not iwad.is_file():
+        raise LauncherError(f"The IWAD does not exist: {iwad}")
+
+    root = root.resolve()
+    current_directory = game.source.parent.resolve()
+    target_directory = (root / name).resolve()
+    try:
+        if not current_directory.is_relative_to(root):
+            raise LauncherError("The game directory is outside the launcher directory.")
+        if not current_directory.is_dir():
+            raise LauncherError(f"The game directory does not exist: {current_directory}")
+        if not target_directory.is_relative_to(root):
+            raise LauncherError("The game directory is outside the launcher directory.")
+        if target_directory != current_directory and target_directory.exists():
+            raise LauncherError(f"A directory already exists for this game: {target_directory}")
+
+        if target_directory != current_directory:
+            shutil.move(str(current_directory), str(target_directory))
+
+        copied_files = []
+        seen_names = set()
+        for source in files:
+            source = source.resolve()
+            if source.is_relative_to(current_directory):
+                source = target_directory / source.name
+            if not source.is_file():
+                raise LauncherError(f"The selected file does not exist: {source}")
+            destination_name = source.name
+            if destination_name.casefold() in seen_names:
+                raise LauncherError(f"Duplicate file: {destination_name}")
+            seen_names.add(destination_name.casefold())
+            destination = target_directory / destination_name
+            if source != destination:
+                shutil.copy2(source, destination)
+            copied_files.append(destination_name)
+
+        selected_names = {filename.casefold() for filename in copied_files}
+        for old_file in game.files:
+            if old_file.name.casefold() not in selected_names:
+                old_destination = target_directory / old_file.name
+                if old_destination.is_file():
+                    old_destination.unlink()
+
+        copy_game_images(target_directory, logo, background, name, False)
+
+        source = target_directory / f"{name}.yaml"
+        old_source = target_directory / game.source.name
+        if old_source != source and old_source.is_file():
+            old_source.unlink()
+        data = {
+            "name": name,
+            "iwad": f"../WADS/{iwad.name}",
+            "files": copied_files,
+            "config": "config/uzdoom.ini",
+            "save_dir": "savegames",
+        }
+        source.write_text(
+            yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        return load_game(source)
+    except LauncherError:
+        raise
+    except (OSError, shutil.SameFileError) as exc:
+        raise LauncherError(f"The game could not be updated: {exc}") from exc
+
+
 def ensure_external_wad_directory() -> tuple[Path, bool]:
     directory = external_wad_directory()
     try:

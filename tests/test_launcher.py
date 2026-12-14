@@ -14,7 +14,7 @@ from launcher_core import (
     copy_game_images, create_original_game, discover_games,
     ensure_flatpak_override, ensure_external_wad_directory, external_iwads,
     has_external_iwad, is_original_release, load_game, system_environment,
-    load_default_assets,
+    load_default_assets, update_game,
 )
 
 
@@ -143,6 +143,37 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(data["files"], ["brutal.pk3"])
         self.assertEqual(data["config"], "config/uzdoom.ini")
         self.assertEqual(data["save_dir"], "savegames")
+
+    def test_update_game_renames_and_updates_files(self):
+        wad_directory = self.root / "Games" / "UZDeckQt" / "WADS"
+        wad_directory.mkdir(parents=True)
+        iwad = wad_directory / "doom.wad"
+        iwad.touch()
+        mod_file = self.root / "brutal.pk3"
+        mod_file.write_bytes(b"pk3")
+
+        game = create_game(
+            self.root,
+            wad_directory,
+            "Old Name",
+            iwad,
+            [mod_file],
+        )
+        updated = update_game(
+            self.root,
+            wad_directory,
+            game,
+            "New Name",
+            iwad,
+            [game.files[0]],
+        )
+
+        self.assertEqual(updated.name, "New Name")
+        self.assertEqual(updated.source, self.root / "New Name" / "New Name.yaml")
+        self.assertFalse((self.root / "Old Name").exists())
+        data = yaml.safe_load(updated.source.read_text(encoding="utf-8"))
+        self.assertEqual(data["name"], "New Name")
+        self.assertEqual(data["files"], ["brutal.pk3"])
 
     def test_copy_game_images_downloads_steamgriddb_urls(self):
         game_directory = self.root / "downloaded"
