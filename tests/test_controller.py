@@ -30,6 +30,29 @@ class ControllerNavigationTests(unittest.TestCase):
         navigation = ControllerNavigation()
         self.assertEqual(navigation.update({"up", "down"}, True, 0), [])
 
+    def test_shoulder_buttons_dispatch_once_per_press(self):
+        navigation = ControllerNavigation()
+        self.assertEqual(navigation.update({"lb"}, True, 0), ["lb"])
+        self.assertEqual(navigation.update({"lb"}, True, 1), [])
+        self.assertEqual(navigation.update({"rb"}, True, 2), ["rb"])
+
+    def test_l3_dispatches_once_per_press(self):
+        navigation = ControllerNavigation()
+        self.assertEqual(navigation.update({"l3"}, True, 0), ["l3"])
+        self.assertEqual(navigation.update({"l3"}, True, 1), [])
+
+    def test_horizontal_buttons_dispatch_once_per_press(self):
+        navigation = ControllerNavigation()
+        self.assertEqual(navigation.update({"left"}, True, 0), ["left"])
+        self.assertEqual(navigation.update({"left"}, True, 1), [])
+        self.assertEqual(navigation.update({"right"}, True, 2), ["right"])
+
+    def test_held_button_is_ignored_after_modal_navigation(self):
+        navigation = ControllerNavigation()
+        self.assertEqual(navigation.update({"a"}, False, 0), [])
+        self.assertEqual(navigation.update(set(), True, 1), [])
+        self.assertEqual(navigation.update({"a"}, True, 2), ["a"])
+
 
 class VirtualControllerTests(unittest.TestCase):
     def test_virtual_gamepad_input_and_disconnect(self):

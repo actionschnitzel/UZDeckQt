@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
@@ -56,6 +56,344 @@ class GuiTests(unittest.TestCase):
             self.assertTrue(dialog.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent))
             self.assertEqual(dialog.windowOpacity(), 1.0)
 
+    def test_add_and_remove_dialogs_fill_the_parent_window(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wad_directory = Path(temp) / "WADS"
+            wad_directory.mkdir()
+            with patch.object(main, "LAUNCHER_DIR", Path(temp)), \
+                 patch.object(main, "ROOT", Path(temp)), \
+                 patch.object(main, "ensure_flatpak_override"), \
+                 patch.object(main, "ControllerReader", return_value=Mock()):
+                window = main.Launcher()
+                window.controller_timer.stop()
+                window.resize(640, 480)
+                window.show()
+                try:
+                    add_dialog = main.AddGameDialog(wad_directory, window)
+                    remove_dialog = main.RemoveGameDialog(
+                        window,
+                        "Doom",
+                        Path(temp) / "doom",
+                    )
+                    self.assertEqual(add_dialog.geometry(), window.geometry())
+                    self.assertEqual(remove_dialog.geometry(), window.geometry())
+                finally:
+                    window.close()
+
+    def test_add_dialog_controller_navigation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            wad_directory = Path(temp) / "WADS"
+            wad_directory.mkdir()
+            (wad_directory / "doom.wad").touch()
+            with patch.object(main, "LAUNCHER_DIR", Path(temp)), \
+                 patch.object(main, "ROOT", Path(temp)), \
+                 patch.object(main, "ensure_flatpak_override"), \
+                 patch.object(main, "ControllerReader", return_value=Mock()):
+                window = main.Launcher()
+                window.controller_timer.stop()
+                try:
+                    dialog = main.AddGameDialog(wad_directory, window)
+                    dialog.mode_combo.setFocus()
+                    dialog.show()
+                    self.app.processEvents()
+
+                    controller = Mock()
+                    controller.read.side_effect = [
+                        ({"left"}, 1),
+                        ({"right"}, 1),
+                        ({"down"}, 1),
+                    ]
+                    window.controller = controller
+                    with patch.object(
+                        main.QApplication,
+                        "activeModalWidget",
+                        return_value=dialog,
+                    ):
+                        window.check_controller()
+                        self.assertEqual(dialog.mode_combo.currentText(), "Originals")
+                        window.check_controller()
+                        self.assertEqual(dialog.mode_combo.currentText(), "Custom")
+                        window.check_controller()
+                        self.assertIsNot(dialog.focusWidget(), dialog.mode_combo)
+                finally:
+                    dialog.close()
+                    window.close()
+
+    def test_controller_dialog_close_does_not_trigger_main_actions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wad_directory = root / "WADS"
+            wad_directory.mkdir()
+            (wad_directory / "doom.wad").touch()
+            game_dir = root / "Doom"
+            game_dir.mkdir()
+            (game_dir / "Doom.yaml").write_text(
+                "name: Doom\niwad: ../WADS/doom.wad\n"
+                "config: config/uzdoom.ini\nsave_dir: savegames\n",
+                encoding="utf-8",
+            )
+            for opening_button in ("lb", "rb", "l3"):
+                for closing_button in ("a", "b"):
+                    with self.subTest(opening=opening_button, closing=closing_button), \
+                         patch.object(main, "LAUNCHER_DIR", root), \
+                         patch.object(main, "ROOT", root), \
+                         patch.object(main, "ensure_flatpak_override"), \
+                         patch.object(main, "ensure_external_wad_directory",
+                                      return_value=(wad_directory, False)), \
+                         patch.object(main, "ControllerReader", return_value=Mock()):
+                        window = main.Launcher()
+                        window.controller_timer.stop()
+                        window.show()
+                        self.app.processEvents()
+                        state = {opening_button}
+                        window.controller.read.side_effect = lambda: (set(state), 1)
+                        observations = {}
+
+                        def prepare_dialog():
+                            dialog = QApplication.activeModalWidget()
+                            observations["dialog"] = dialog
+                            if isinstance(dialog, main.AddGameDialog):
+                                if closing_button == "b":
+                                    widget = (dialog.mode_combo if opening_button == "lb"
+                                              else dialog.name_edit)
+                                else:
+                                    widget = dialog.findChild(main.QDialogButtonBox).button(
+                                        main.QDialogButtonBox.StandardButton.Cancel
+                                    )
+                                widget.setFocus()
+                            elif isinstance(dialog, main.RemoveGameDialog):
+                                dialog.findChild(main.QDialogButtonBox).button(
+                                    main.QDialogButtonBox.StandardButton.No
+                                ).setFocus()
+
+                        def observe_and_unblock():
+                            observations["still_modal"] = QApplication.activeModalWidget()
+                            observations["started_while_held"] = start.call_count
+                            observations["closed_while_held"] = close.call_count
+                            if QApplication.activeModalWidget() is not None:
+                                QApplication.activeModalWidget().reject()
+
+                        try:
+                            with patch.object(window, "isActiveWindow", return_value=True), \
+                                 patch.object(window, "start_game") as start, \
+                                 patch.object(window, "close") as close:
+                                window.check_controller()
+                                window.controller_timer.start(10)
+                                QTimer.singleShot(40, state.clear)
+                                QTimer.singleShot(80, prepare_dialog)
+                                QTimer.singleShot(120, lambda: state.add(closing_button))
+                                QTimer.singleShot(230, observe_and_unblock)
+                                QTimer.singleShot(270, state.clear)
+                                QTimer.singleShot(320, lambda: state.add("a"))
+                                QTest.qWait(400)
+                                self.assertIsInstance(
+                                    observations.get("dialog"),
+                                    main.RemoveGameDialog if opening_button == "l3"
+                                    else main.AddGameDialog,
+                                )
+                                self.assertIsNone(observations.get("still_modal"))
+                                self.assertEqual(observations.get("started_while_held"), 0)
+                                self.assertEqual(observations.get("closed_while_held"), 0)
+                                start.assert_called_once_with()
+                                close.assert_not_called()
+                                self.assertTrue(game_dir.is_dir())
+                        finally:
+                            window.controller_timer.stop()
+                            window.close()
+
+    def test_controller_confirm_saves_without_starting_game(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wad_directory = root / "WADS"
+            wad_directory.mkdir()
+            (wad_directory / "doom.wad").touch()
+            game_dir = root / "Doom"
+            game_dir.mkdir()
+            (game_dir / "Doom.yaml").write_text(
+                "name: Doom\niwad: ../WADS/doom.wad\n"
+                "config: config/uzdoom.ini\nsave_dir: savegames\n",
+                encoding="utf-8",
+            )
+            for opening_button in ("lb", "rb"):
+                with self.subTest(opening=opening_button), \
+                     patch.object(main, "LAUNCHER_DIR", root), \
+                     patch.object(main, "ROOT", root), \
+                     patch.object(main, "ensure_flatpak_override"), \
+                     patch.object(main, "ensure_external_wad_directory",
+                                  return_value=(wad_directory, False)), \
+                     patch.object(main, "create_original_game") as create, \
+                     patch.object(main, "update_game") as update, \
+                     patch.object(main.QMessageBox, "information"), \
+                     patch.object(main, "ControllerReader", return_value=Mock()):
+                    window = main.Launcher()
+                    window.controller_timer.stop()
+                    window.show()
+                    self.app.processEvents()
+                    state = {opening_button}
+                    window.controller.read.side_effect = lambda: (set(state), 1)
+
+                    def focus_confirm():
+                        dialog = QApplication.activeModalWidget()
+                        if isinstance(dialog, main.AddGameDialog):
+                            dialog.findChild(main.QDialogButtonBox).button(
+                                main.QDialogButtonBox.StandardButton.Ok
+                            ).setFocus()
+
+                    def unblock():
+                        if QApplication.activeModalWidget() is not None:
+                            QApplication.activeModalWidget().reject()
+
+                    try:
+                        with patch.object(window, "isActiveWindow", return_value=True), \
+                             patch.object(window, "start_game") as start:
+                            window.check_controller()
+                            window.controller_timer.start(10)
+                            QTimer.singleShot(40, state.clear)
+                            QTimer.singleShot(80, focus_confirm)
+                            QTimer.singleShot(120, lambda: state.add("a"))
+                            QTimer.singleShot(250, unblock)
+                            QTest.qWait(300)
+                            (create if opening_button == "lb" else update).assert_called_once()
+                            start.assert_not_called()
+                    finally:
+                        window.controller_timer.stop()
+                        window.close()
+
+    def test_controller_works_in_nested_modal_dialog(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wad_directory = root / "WADS"
+            wad_directory.mkdir()
+            (wad_directory / "doom.wad").touch()
+            with patch.object(main, "LAUNCHER_DIR", root), \
+                 patch.object(main, "ROOT", root), \
+                 patch.object(main, "ensure_flatpak_override"), \
+                 patch.object(main, "ensure_external_wad_directory",
+                              return_value=(wad_directory, False)), \
+                 patch.object(main, "ControllerReader", return_value=Mock()):
+                window = main.Launcher()
+                window.controller_timer.stop()
+                window.show()
+                self.app.processEvents()
+                state = {"lb"}
+                window.controller.read.side_effect = lambda: (set(state), 1)
+                observations = {}
+
+                def open_nested_dialog(dialog, *_):
+                    child = main.QDialog(dialog)
+                    child.setWindowModality(Qt.WindowModality.ApplicationModal)
+                    child.exec()
+
+                def focus_logo_button():
+                    dialog = QApplication.activeModalWidget()
+                    if isinstance(dialog, main.AddGameDialog):
+                        observations["outer"] = dialog
+                        next(button for button in dialog.findChildren(main.QPushButton)
+                             if button.text() == "Select logo").setFocus()
+
+                def observe_child():
+                    observations["child"] = QApplication.activeModalWidget()
+
+                def observe_outer():
+                    observations["after_child"] = QApplication.activeModalWidget()
+
+                def unblock():
+                    modal = QApplication.activeModalWidget()
+                    if modal is not None:
+                        modal.reject()
+
+                try:
+                    with patch.object(window, "isActiveWindow", return_value=True), \
+                         patch.object(window, "start_game") as start, \
+                         patch.object(window, "close") as close, \
+                         patch.object(main.AddGameDialog, "choose_image", open_nested_dialog):
+                        window.check_controller()
+                        window.controller_timer.start(10)
+                        QTimer.singleShot(40, state.clear)
+                        QTimer.singleShot(80, focus_logo_button)
+                        QTimer.singleShot(120, lambda: state.add("a"))
+                        QTimer.singleShot(160, state.clear)
+                        QTimer.singleShot(200, observe_child)
+                        QTimer.singleShot(230, lambda: state.add("b"))
+                        QTimer.singleShot(310, observe_outer)
+                        QTimer.singleShot(320, state.clear)
+                        QTimer.singleShot(360, lambda: state.add("b"))
+                        QTimer.singleShot(470, unblock)
+                        QTest.qWait(500)
+                        self.assertIsInstance(observations.get("outer"), main.AddGameDialog)
+                        self.assertIsInstance(observations.get("child"), main.QDialog)
+                        self.assertIsNot(observations["child"], observations["outer"])
+                        self.assertIs(observations.get("after_child"), observations["outer"])
+                        self.assertIsNone(QApplication.activeModalWidget())
+                        start.assert_not_called()
+                        close.assert_not_called()
+                finally:
+                    window.controller_timer.stop()
+                    window.close()
+
+    def test_dialog_legend_and_focus_border(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wad_directory = root / "WADS"
+            wad_directory.mkdir()
+            (wad_directory / "doom.wad").touch()
+            game_dir = root / "Doom"
+            game_dir.mkdir()
+            source = game_dir / "Doom.yaml"
+            source.write_text(
+                "name: Doom\niwad: ../WADS/doom.wad\n"
+                "config: config/uzdoom.ini\nsave_dir: savegames\n",
+                encoding="utf-8",
+            )
+            parent = main.QWidget()
+            parent.setStyleSheet("QWidget { font-size: 18px; }")
+            parent.resize(640, 480)
+            parent.show()
+            for game in (None, load_game(source)):
+                with self.subTest(edit=game is not None):
+                    dialog = main.AddGameDialog(wad_directory, parent, game)
+                    dialog.show()
+                    dialog.activateWindow()
+                    self.app.processEvents()
+                    legend = dialog.findChild(main.QWidget, "dialogPrompts")
+                    texts = [label.text() for label in legend.findChildren(QLabel)]
+                    self.assertIn("Up/Down: Focus", texts)
+                    self.assertIn("Left/Right: Change", texts)
+                    self.assertIn("Activate", texts)
+                    self.assertIn("Cancel", texts)
+                    self.assertLessEqual(legend.sizeHint().width(), legend.width())
+                    dialog.mode_combo.setCurrentText("Custom")
+                    self.app.processEvents()
+                    self.assertEqual(dialog.size(), parent.size())
+                    button = dialog.findChild(main.QDialogButtonBox).button(
+                        main.QDialogButtonBox.StandardButton.Cancel
+                    )
+                    for widget in (dialog.iwad_combo, dialog.name_edit, button):
+                        widget.setFocus()
+                        self.app.processEvents()
+                        self.assertTrue(widget.hasFocus())
+                        self.assertEqual(
+                            widget.grab().toImage().pixelColor(0, 0),
+                            QColor("#ff3333"),
+                        )
+                    dialog.close()
+            dialog = main.RemoveGameDialog(parent, "Doom", game_dir)
+            dialog.show()
+            dialog.activateWindow()
+            self.app.processEvents()
+            legend = dialog.findChild(main.QWidget, "dialogPrompts")
+            self.assertIn("Cancel", [label.text() for label in legend.findChildren(QLabel)])
+            self.assertLessEqual(legend.sizeHint().width(), legend.width())
+            button = dialog.findChild(main.QDialogButtonBox).button(
+                main.QDialogButtonBox.StandardButton.No
+            )
+            button.setFocus()
+            self.app.processEvents()
+            self.assertTrue(button.hasFocus())
+            self.assertEqual(button.grab().toImage().pixelColor(0, 0), QColor("#ff3333"))
+            dialog.close()
+            parent.close()
+
     def test_add_game_dialog_switches_between_originals_and_custom(self):
         with tempfile.TemporaryDirectory() as temp:
             wad_directory = Path(temp) / "WADS"
@@ -98,23 +436,18 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(dialog.pages.currentIndex(), 1)
             self.assertIsNone(dialog.selected_original())
 
-    def test_main_window_has_add_game_button(self):
+    def test_main_window_has_controller_actions_without_add_edit_remove_buttons(self):
         with tempfile.TemporaryDirectory() as temp, \
              patch.object(main, "LAUNCHER_DIR", Path(temp)), \
              patch.object(main, "ROOT", Path(temp)), \
              patch.object(main, "ensure_flatpak_override"), \
-             patch.object(main, "ControllerReader", return_value=Mock()), \
-             patch.object(main.Launcher, "prompt_add_game") as prompt:
+             patch.object(main, "ControllerReader", return_value=Mock()):
             window = main.Launcher()
             window.controller_timer.stop()
             try:
-                self.assertEqual(window.add_game_button.text(), "Add")
-                self.assertEqual(window.edit_game_button.text(), "Edit")
-                self.assertFalse(window.add_game_button.icon().isNull())
-                self.assertFalse(window.edit_game_button.icon().isNull())
-                self.assertFalse(window.remove_game_button.icon().isNull())
-                window.add_game_button.click()
-                prompt.assert_called_once()
+                self.assertFalse(hasattr(window, "add_game_button"))
+                self.assertFalse(hasattr(window, "edit_game_button"))
+                self.assertFalse(hasattr(window, "remove_game_button"))
             finally:
                 window.close()
 
@@ -132,25 +465,22 @@ class GuiTests(unittest.TestCase):
                  patch.object(main, "ROOT", root), \
                  patch.object(main, "ensure_flatpak_override"), \
                  patch.object(main, "ControllerReader", return_value=Mock()), \
-                 patch.object(main.QMessageBox, "question",
+                 patch.object(main.RemoveGameDialog, "exec",
                               side_effect=[
-                                  main.QMessageBox.StandardButton.No,
-                                  main.QMessageBox.StandardButton.Yes,
+                                  main.QDialog.DialogCode.Rejected,
+                                  main.QDialog.DialogCode.Accepted,
                               ]), \
                  patch.object(main.QMessageBox, "information"):
                 window = main.Launcher()
                 window.controller_timer.stop()
                 try:
-                    self.assertEqual(window.remove_game_button.text(), "Remove")
-                    self.assertEqual(window.remove_game_button.toolTip(),
-                                     "Remove Selected Game")
                     window.list.setCurrentRow(
                         next(row for row, game in window.row_to_game.items()
                              if game.name == "Doom")
                     )
-                    window.remove_game_button.click()
+                    window.prompt_remove_game()
                     self.assertTrue(game_directory.is_dir())
-                    window.remove_game_button.click()
+                    window.prompt_remove_game()
                     self.assertFalse(game_directory.exists())
                 finally:
                     window.close()
@@ -414,7 +744,7 @@ class GuiTests(unittest.TestCase):
                     prompts = window.findChild(main.QWidget, "prompts")
                     icons = [label.pixmap() for label in prompts.findChildren(QLabel)
                              if label.toolTip()]
-                    self.assertEqual(len(icons), 6)
+                    self.assertEqual(len(icons), 9)
                     self.assertTrue(all(not icon.isNull() for icon in icons))
                     for label in prompts.findChildren(QLabel):
                         self.assertGreaterEqual(label.width(), label.sizeHint().width())

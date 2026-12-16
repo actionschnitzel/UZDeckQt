@@ -8,7 +8,7 @@ import time
 import shutil
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QPen, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -65,35 +65,28 @@ def default_background_path() -> tuple[Path, QPixmap] | None:
     return find_background(LAUNCHER_DIR)
 
 
-def action_icon(kind: str) -> QIcon:
-    pixmap = QPixmap(32, 32)
-    pixmap.fill(QColor("#00000000"))
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor("#eeeeee"), 2)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-
-    if kind == "add":
-        painter.drawLine(16, 7, 16, 25)
-        painter.drawLine(7, 16, 25, 16)
-    elif kind == "edit":
-        painter.drawLine(8, 24, 11, 15)
-        painter.drawLine(11, 15, 22, 4)
-        painter.drawLine(22, 4, 28, 10)
-        painter.drawLine(28, 10, 17, 21)
-        painter.drawLine(17, 21, 8, 24)
-    else:
-        painter.drawLine(9, 11, 23, 11)
-        painter.drawLine(12, 8, 20, 8)
-        painter.drawRect(10, 11, 12, 16)
-        painter.drawLine(13, 15, 13, 23)
-        painter.drawLine(19, 15, 19, 23)
-
-    painter.end()
-    return QIcon(pixmap)
+def dialog_controller_legend(include_options=False):
+    legend = QWidget()
+    legend.setObjectName("dialogPrompts")
+    layout = QHBoxLayout(legend)
+    layout.setContentsMargins(0, 4, 0, 0)
+    layout.setSpacing(3)
+    prompts = [(("CONTROLPAD", "LEFTSTICK"), "Up/Down: Focus")]
+    if include_options:
+        prompts.append(((), "Left/Right: Change"))
+    prompts.extend([(("A",), "Activate"), (("B",), "Cancel")])
+    for icons, text in prompts:
+        for icon in icons:
+            label = QLabel()
+            label.setPixmap(QPixmap(str(BUTTONS_DIR / f"{icon}.png")).scaled(
+                24, 24, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            ))
+            label.setToolTip(icon)
+            layout.addWidget(label)
+        layout.addWidget(QLabel(text))
+        layout.addStretch()
+    return legend
 
 
 class BackgroundWidget(QWidget):
@@ -153,7 +146,8 @@ class AddGameDialog(QDialog):
         super().__init__(parent)
         self.edit_game = game
         self.setWindowTitle("Edit Game" if game is not None else "Add Game")
-        self.setMinimumWidth(620)
+        if parent is not None:
+            self.setGeometry(parent.geometry())
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setWindowFlags(
             Qt.WindowType.Dialog
@@ -177,16 +171,21 @@ class AddGameDialog(QDialog):
             QLineEdit, QComboBox, QScrollArea {
                 background: #111111;
                 color: #eeeeee;
-                border: 1px solid #555555;
+                border: 2px solid #555555;
                 padding: 6px;
             }
             QPushButton {
                 background: #222222;
                 color: #eeeeee;
-                border: 1px solid #555555;
+                border: 2px solid #555555;
                 padding: 8px 12px;
             }
             QPushButton:focus, QPushButton:hover { background: #444444; }
+            QLineEdit:focus, QComboBox:focus, QScrollArea:focus, QPushButton:focus {
+                border: 2px solid #ff3333;
+            }
+            QScrollArea#dialogForm { border: none; padding: 0; }
+            QWidget#dialogPrompts QLabel { font-size: 14px; }
         """)
 
         self.wad_directory = wad_directory
@@ -302,10 +301,12 @@ class AddGameDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
-        layout = QVBoxLayout(self)
+        form_widget = QWidget()
+        form_layout = QVBoxLayout(form_widget)
+        form_layout.setContentsMargins(0, 0, 0, 0)
         self.type_label = QLabel("Type:")
-        layout.addWidget(self.type_label)
-        layout.addWidget(self.mode_combo)
+        form_layout.addWidget(self.type_label)
+        form_layout.addWidget(self.mode_combo)
         if self.edit_game is not None:
             self.type_label.hide()
             self.mode_combo.hide()
@@ -318,7 +319,7 @@ class AddGameDialog(QDialog):
         background_row.addWidget(background_choose)
         image_form.addRow("Logo:", logo_row)
         image_form.addRow("Background:", background_row)
-        layout.addLayout(image_form)
+        form_layout.addLayout(image_form)
         self.asset_info = QLabel(
             "If nothing is selected, preconfigured files "
             "are downloaded from SteamGridDB."
@@ -326,9 +327,22 @@ class AddGameDialog(QDialog):
         if self.edit_game is not None:
             self.asset_info.setText("Custom games do not use preconfigured assets.")
         self.asset_info.setWordWrap(True)
-        layout.addWidget(self.asset_info)
-        layout.addWidget(self.pages)
+        form_layout.addWidget(self.asset_info)
+        form_layout.addWidget(self.pages)
+        form_scroll = QScrollArea()
+        form_scroll.setObjectName("dialogForm")
+        form_scroll.setWidgetResizable(True)
+        form_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        form_scroll.setWidget(form_widget)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(form_scroll, 1)
         layout.addWidget(buttons)
+        layout.addWidget(dialog_controller_legend(include_options=True))
+        if self.edit_game is not None:
+            QTimer.singleShot(0, self.name_edit.setFocus)
+        else:
+            QTimer.singleShot(0, self.mode_combo.setFocus)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -426,6 +440,64 @@ class AddGameDialog(QDialog):
         return self.name_edit.text().strip(), iwad, self.selected_files()
 
 
+class RemoveGameDialog(QDialog):
+    def __init__(self, parent, game_name: str, game_directory: Path):
+        super().__init__(parent)
+        self.setWindowTitle("Remove Game?")
+        self.setGeometry(parent.geometry())
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.setAutoFillBackground(True)
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor("#000000"))
+        palette.setColor(QPalette.ColorRole.Text, QColor("#eeeeee"))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor("#eeeeee"))
+        self.setPalette(palette)
+        self.setStyleSheet("""
+            QDialog { background: #000000; color: #eeeeee; }
+            QLabel { color: #eeeeee; font-size: 20px; }
+            QPushButton {
+                background: #222222;
+                color: #eeeeee;
+                border: 2px solid #555555;
+                padding: 12px 24px;
+                font-size: 18px;
+            }
+            QPushButton:focus, QPushButton:hover { background: #444444; }
+            QPushButton:focus { border: 2px solid #ff3333; }
+            QWidget#dialogPrompts QLabel { font-size: 14px; }
+        """)
+
+        message = QLabel(
+            f'Do you really want to remove “{game_name}”?\n\n'
+            f"The entire directory will be deleted:\n{game_directory}",
+        )
+        message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        message.setWordWrap(True)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Yes
+            | QDialogButtonBox.StandardButton.No
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Yes).setText("Yes")
+        buttons.button(QDialogButtonBox.StandardButton.No).setText("No")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.addWidget(message, 1)
+        layout.addWidget(buttons)
+        layout.addWidget(dialog_controller_legend())
+        no_button = buttons.button(QDialogButtonBox.StandardButton.No)
+        QTimer.singleShot(0, no_button.setFocus)
+
+
 class Launcher(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -460,29 +532,6 @@ class Launcher(QMainWindow):
         game_details.addWidget(self.status)
         game_list = QVBoxLayout()
         game_list.addWidget(self.list, 1)
-        self.add_game_button = QPushButton("Add")
-        self.add_game_button.setAccessibleName("Add Game")
-        self.add_game_button.setIcon(action_icon("add"))
-        self.add_game_button.setIconSize(QSize(24, 24))
-        self.add_game_button.clicked.connect(self.prompt_add_game)
-        self.remove_game_button = QPushButton("Remove")
-        self.remove_game_button.setAccessibleName("Remove Selected Game")
-        self.remove_game_button.setToolTip("Remove Selected Game")
-        self.remove_game_button.setIcon(action_icon("remove"))
-        self.remove_game_button.setIconSize(QSize(24, 24))
-        self.remove_game_button.clicked.connect(self.prompt_remove_game)
-        self.edit_game_button = QPushButton("Edit")
-        self.edit_game_button.setAccessibleName("Edit Selected Game")
-        self.edit_game_button.setToolTip("Edit Selected Game")
-        self.edit_game_button.setIcon(action_icon("edit"))
-        self.edit_game_button.setIconSize(QSize(24, 24))
-        self.edit_game_button.clicked.connect(self.prompt_edit_game)
-        self.edit_button = self.edit_game_button
-        game_buttons = QHBoxLayout()
-        game_buttons.addWidget(self.add_game_button, 1)
-        game_buttons.addWidget(self.edit_game_button)
-        game_buttons.addWidget(self.remove_game_button)
-        game_list.addLayout(game_buttons)
         content = QHBoxLayout()
         content.addLayout(game_list, 1)
         content.addLayout(game_details, 2)
@@ -495,6 +544,9 @@ class Launcher(QMainWindow):
         for icons, text in (
             (("CONTROLPAD", "LEFTSTICK"), "Select"),
             (("A",), "Start"),
+            (("L",), "Add"),
+            (("R",), "Edit"),
+            (("LEFTSTICK",), "Remove"),
             (("B",), "Exit"),
             (("X",), "Fullscreen"),
             (("Y",), "Refresh"),
@@ -579,15 +631,8 @@ class Launcher(QMainWindow):
             QMessageBox.critical(self, "Game could not be removed", str(exc))
             return
 
-        answer = QMessageBox.question(
-            self,
-            "Remove Game?",
-            f'Do you really want to remove “{game.name}”?\n\n'
-            f"The entire directory will be deleted:\n{game_directory}",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        dialog = RemoveGameDialog(self, game.name, game_directory)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         try:
@@ -835,10 +880,34 @@ class Launcher(QMainWindow):
         modal = QApplication.activeModalWidget()
         for action in self.navigation.update(pressed, bool(modal or self.isActiveWindow()), time.monotonic()):
             if modal:
-                if action == "a":
-                    modal.accept()
+                if action in ("up", "down"):
+                    modal.focusNextPrevChild(action == "down")
+                elif action in ("left", "right"):
+                    focused = modal.focusWidget()
+                    if isinstance(focused, QComboBox) and focused.isEnabled():
+                        if action == "left":
+                            focused.setCurrentIndex(max(0, focused.currentIndex() - 1))
+                        else:
+                            focused.setCurrentIndex(
+                                min(focused.count() - 1, focused.currentIndex() + 1)
+                            )
+                elif action == "a":
+                    focused = modal.focusWidget()
+                    if isinstance(focused, QComboBox) and focused.isEnabled():
+                        focused.showPopup()
+                    elif isinstance(focused, QPushButton) and focused.isEnabled():
+                        def activate_button():
+                            if (QApplication.activeModalWidget() is modal
+                                    and focused.isVisible() and focused.isEnabled()):
+                                focused.click()
+                        # A button can open a nested modal event loop.
+                        QTimer.singleShot(0, activate_button)
+                    else:
+                        modal.accept()
+                    return
                 elif action == "b":
                     modal.reject()
+                    return
                 continue
             if action in ("up", "down") and self.games:
                 offset = -1 if action == "up" else 1
@@ -856,6 +925,16 @@ class Launcher(QMainWindow):
                 self.toggle_fullscreen()
             elif action == "y":
                 self.refresh()
+            elif action == "lb":
+                # Leave the timer callback before entering a modal event loop.
+                QTimer.singleShot(0, self.prompt_add_game)
+                return
+            elif action == "rb":
+                QTimer.singleShot(0, self.prompt_edit_game)
+                return
+            elif action == "l3":
+                QTimer.singleShot(0, self.prompt_remove_game)
+                return
 
     def closeEvent(self, event):
         self.controller_timer.stop()

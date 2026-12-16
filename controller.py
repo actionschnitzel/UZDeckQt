@@ -9,7 +9,19 @@ class ControllerError(Exception):
 
 
 class ControllerReader:
-    BUTTONS = {"a": 0, "b": 1, "x": 2, "y": 3, "up": 11, "down": 12}
+    BUTTONS = {
+        "a": 0,
+        "b": 1,
+        "x": 2,
+        "y": 3,
+        "l3": 7,
+        "lb": 9,
+        "rb": 10,
+        "up": 11,
+        "down": 12,
+        "left": 13,
+        "right": 14,
+    }
 
     def __init__(self):
         if getattr(sys, "frozen", False):
@@ -83,6 +95,11 @@ class ControllerReader:
                 name for name, button in self.BUTTONS.items()
                 if self.sdl.SDL_GameControllerGetButton(handle, button)
             )
+            axis = self.sdl.SDL_GameControllerGetAxis(handle, 0)
+            if axis < -16000:
+                pressed.add("left")
+            elif axis > 16000:
+                pressed.add("right")
             axis = self.sdl.SDL_GameControllerGetAxis(handle, 1)
             if axis < -16000:
                 pressed.add("up")
@@ -120,7 +137,9 @@ class ControllerNavigation:
             actions.append(direction)
             self.next_repeat = now + 0.12
         if active:
-            actions.extend(button for button in ("a", "b", "x", "y")
+            actions.extend(button for button in (
+                "a", "b", "x", "y", "l3", "lb", "rb", "left", "right",
+            )
                            if button in pressed and button not in self.previous)
         self.previous = set(pressed)
         self.direction = direction

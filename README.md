@@ -38,12 +38,18 @@ UZDeckQt is free software, licensed under the **GNU General Public License v3.0 
 | Controller | Action |
 |---|---|
 | D-pad / left stick up and down | Select a game |
+| D-pad / left stick left and right | Change the focused option |
 | A | Start the selected game or confirm a dialog |
+| LB / L | Add a game |
+| RB / R | Edit the selected game |
+| L3 / left stick button | Remove the selected game |
 | B | Close UZDeckQt or cancel a dialog |
 | X | Toggle fullscreen |
 | Y | Refresh the game list |
 
 The controller implementation also recognizes hotplugged SDL2-compatible game controllers.
+In the Add and Edit dialogs, up/down moves between controls and left/right
+changes the focused dropdown. The focused control has a red border.
 
 ## Installation and starting
 
